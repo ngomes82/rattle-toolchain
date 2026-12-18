@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Publish the exact local image that passed verification. Docker handles login.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dest=ghcr.io/ngomes82/rattle-toolchain:0.1
+id=$(cat artifacts/verified-image) || { echo "Run scripts/verify first." >&2; exit 1; }
+[[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+test "$(docker image inspect --format '{{.Id}}' "$id")" = "$id"
+docker tag "$id" "$dest"
+docker push "$dest" 2>&1 | tee artifacts/publish.log
+digest=$(sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' artifacts/publish.log | tail -1)
+[[ -n "$digest" ]] || { echo "Check the registry before retrying. No manifest digest returned." >&2; exit 1; }
+ref="${dest%:*}@$digest"
+printf '%s\n' "$ref" > artifacts/registry-ref
+docker pull "$ref"
+test "$(docker image inspect --format '{{.Id}}' "$ref")" = "$id"
+printf 'Confirmed registry image %s\n' "$ref"

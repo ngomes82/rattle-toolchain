@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Run from a Linux host with gcloud, Bash, git and Terraform.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+action=${1:-}
+project=${2:-}
+if [[ $# != 2 || ! $project =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]; then
+    echo "Usage: scripts/cloud {start|status|fetch|destroy} PROJECT_ID" >&2
+    exit 2
+fi
+gcp() { gcloud --project="$project" "$@"; }
+tf() { terraform -chdir=infra "$@"; }
+bucket="gs://rattle-$(printf %s "$project" | sha256sum | cut -c1-24)"
+if [[ -e artifacts/cloud-project && $(cat artifacts/cloud-project) != "$project" ]]; then
+    echo "This checkout already belongs to another project. Use a fresh directory." >&2
+    exit 2
+fi
+
+case "$action" in
+    status)
+        if gcp storage cat "$bucket/status" > /dev/null 2>&1; then
+            gcp storage cat "$bucket/build.log" | tail -45
+            printf 'Build exit code (0 means verified): '
+            gcp storage cat "$bucket/status"
+            gcp storage ls "$bucket/"
+        else
+            gcp compute instances get-serial-port-output rattle-builder --zone=us-central1-a | tail -35
+        fi
+        exit ;;
+    fetch)
+        # This also works on a second machine, independently of Terraform state.
+        mkdir -p artifacts/cloud
+        cd artifacts/cloud
+        rm -f verified-image
+        gcp storage cp "$bucket/build.log" "$bucket/status" .
+        gcp storage cp "$bucket/image.sha256" "$bucket/image.tar.gz" "$bucket/candidate-id" .
+        sha256sum -c image.sha256
+        if [[ $(cat status) != 0 ]]; then
+            echo "Unverified candidate recovered. See artifacts/cloud/build.log" >&2
+            exit 1
+        fi
+        gcp storage cp "$bucket/verified-image" .
+        cmp verified-image candidate-id
+        echo "Verified image archive saved to artifacts/cloud/image.tar.gz"
+        exit ;;
+    start)
+        if [[ -e infra/terraform.tfstate && ! -f artifacts/cloud-project ]]; then
+            echo "State exists without its project record. Check the original checkout." >&2
+            exit 1
+        fi
+        ./scripts/package-source ;;
+    destroy)
+        test -f artifacts/cloud-project && test -f infra/terraform.tfstate || {
+            echo "Use the original launch directory, with its Terraform state." >&2
+            exit 1
+        } ;;
+    *) echo "Unknown command: $action" >&2; exit 2 ;;
+esac
+
+export TF_VAR_project_id="$project" TF_IN_AUTOMATION=1
+tf init -input=false -lockfile=readonly
+tf validate
+resolved=$(gcp projects describe "$project" --format='value(projectId)')
+[[ $resolved == "$project" ]] || { echo "Unable to verify project ID" >&2; exit 1; }
+if [[ $action == start ]]; then
+    resources=$(tf state list 2>/dev/null || true)
+    if [[ -n $resources ]]; then
+        echo "This checkout already has resources. Use status, fetch or destroy." >&2
+        exit 1
+    fi
+    gcp services enable compute.googleapis.com iam.googleapis.com storage.googleapis.com
+    gcp compute machine-types describe t2d-standard-16 --zone=us-central1-a \
+        --format='table(name,guestCpus,memoryMb)'
+    printf '%s\n' "$project" > artifacts/cloud-project
+fi
+
+# Use this session's short-lived Google token only for the Terraform invocation.
+GOOGLE_OAUTH_ACCESS_TOKEN=$(gcp auth print-access-token)
+export GOOGLE_OAUTH_ACCESS_TOKEN
+if [[ $action == start ]]; then
+    echo "Starting one billable builder in $project, with a 12-hour run limit."
+    tf plan -input=false -out=../artifacts/create.tfplan
+    tf apply -input=false ../artifacts/create.tfplan
+    echo "Builder launched. Check progress with ./scripts/cloud status $project"
+    echo "Private output: $bucket (objects expire after three days)"
+else
+    echo "This removes the temporary bucket, all its contents and the builder resources."
+    tf destroy
+    rm -f artifacts/cloud-project artifacts/create.tfplan
+fi

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Test an existing local image in a clean container, never the host's proof cache.
+set -euo pipefail
+umask 022
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+image=${1:-rattle-candidate:0.1}
+engine=ef7dae7ea649983b61df6d193fe8f97324e95c18
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p artifacts
+rm -f artifacts/verified-image
+id=$(docker image inspect --format '{{.Id}}' "$image")
+[[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid image ID" >&2; exit 1; }
+git -C "$work" init -q
+git -C "$work" fetch --quiet --depth=1 --no-tags https://github.com/ngomes82/evenstep.git "$engine"
+git -C "$work" checkout --quiet --detach FETCH_HEAD
+test "$(git -C "$work" rev-parse HEAD)" = "$engine"
+printf 'Testing %s against Evenstep %s\n' "$id" "$engine"
+docker run --rm --platform linux/amd64 \
+    --mount "type=bind,src=$work/engine,dst=/opt/rattle/rattle/evenstep,readonly" \
+    --mount "type=bind,src=$work/tests,dst=/tests,readonly" \
+    "$id" bash -euc '
+        grep -qw avx2 /proc/cpuinfo
+        sha256sum -c /opt/rattle/binaries.sha256
+        check-antt
+        check-toolchain
+        bash /tests/check-rattle.sh
+    ' 2>&1 | tee artifacts/verify.log
+printf '%s\n' "$id" > artifacts/verified-image
+printf 'Verified image %s\n' "$id"

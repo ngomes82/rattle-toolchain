@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Include only the inputs the builder actually needs. No local Git or cloud state.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p artifacts
+revision=local
+if [[ -d .git ]] && git rev-parse --verify HEAD >/dev/null 2>&1; then
+    revision=$(git rev-parse HEAD)
+    if [[ -n $(git status --porcelain -- Dockerfile .dockerignore example scripts) ]]; then
+        revision="$revision-dirty"
+    fi
+fi
+printf '%s\n' "$revision" > artifacts/REVISION
+tar czf artifacts/source.tgz Dockerfile .dockerignore \
+    scripts/build scripts/verify scripts/check-antt scripts/check-toolchain \
+    example/BUILD.bazel example/proofs/Lib.antt example/src/main.rt \
+    -C artifacts REVISION
+test "$(wc -c < artifacts/source.tgz)" -lt 190000

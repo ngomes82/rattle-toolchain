@@ -1,0 +1,13 @@
+// Bound the input so the addition fits in one byte.
+#[total]
+pub fn successor(value: u8) -> u8
+    requires { value < 255 }
+    ensures { result ≡ value + 1 }
+{
+    value + 1
+}
+
+#[unconfined]
+fn main() {
+    println!("{}", successor(41));
+}

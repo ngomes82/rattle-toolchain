@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Run inside a fresh container. The temporary edits never touch a mounted project.
+set -euo pipefail
+cd "${RATTLE_HOME:?}/rattle"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+check=(bazel --batch)
+flags=(--color=no --curses=no --define=checked=off)
+printf 'proof check\n' > "$work/input"
+"${check[@]}" run "${flags[@]}" --script_path="$work/cat" //tests/programs/cat
+bash "$work/cat" < "$work/input" > "$work/output"
+diff -u "$work/input" "$work/output"
+echo "PASS upstream cat"
+
+"${check[@]}" run "${flags[@]}" --script_path="$work/example" //example:example
+printf '42\n' > "$work/expected"
+bash "$work/example" > "$work/result"
+diff -u "$work/expected" "$work/result"
+echo "PASS successor(41) = 42"
+
+src=example/src/main.rt
+cp "$src" "$work/original"
+trap 'cp "$work/original" "$src"; rm -rf "$work"' EXIT
+sed 's/ensures { result ≡ value + 1 }/ensures { result ≡ value + 2 }/' "$work/original" > "$src"
+if cmp -s "$src" "$work/original"; then
+    echo "Could not create the false postcondition" >&2
+    exit 1
+fi
+if "${check[@]}" build "${flags[@]}" //example:example > "$work/rejection" 2>&1; then
+    echo "The compiler accepted a false postcondition" >&2
+    exit 1
+fi
+# Match the diagnostic in the pinned compiler's cli/rattle/src/sources.rt.
+if ! grep -E "successor\` has goals that (its tactic doesn't prove|proofs/ doesn't answer)" "$work/rejection"; then
+    cat "$work/rejection" >&2
+    echo "Unexpected build failure. The false contract check is inconclusive." >&2
+    exit 1
+fi
+echo "PASS false successor contract rejected"

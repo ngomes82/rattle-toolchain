@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Exercise the standalone proof checker on a module from the pinned AnTT source.
+set -euo pipefail
+cd "${RATTLE_HOME:?}/antt/lib"
+antt check --no-cache src/Path.antt
+echo "PASS AnTT checked std.Path"

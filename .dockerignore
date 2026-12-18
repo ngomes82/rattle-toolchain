@@ -1,0 +1,12 @@
+**
+!example
+example/**
+!example/BUILD.bazel
+!example/src/
+!example/src/main.rt
+!example/proofs/
+!example/proofs/Lib.antt
+!scripts
+scripts/**
+!scripts/check-toolchain
+!scripts/check-antt
