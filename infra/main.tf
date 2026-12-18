@@ -55,6 +55,8 @@ resource "google_storage_bucket_iam_member" "writer" {
 }
 
 resource "google_compute_instance" "builder" {
+  project      = var.project_id
+  zone         = "us-central1-a"
   name         = local.name
   machine_type = "t2d-standard-16"
   depends_on   = [google_storage_bucket_iam_member.writer]
