@@ -4,6 +4,24 @@ Build an Ubuntu 24.04 LTS Docker image for Linux amd64 of [Anthropic Rattle](htt
 
 **Release status** — This repository contains the build recipe. A release requires a successful bootstrap, proof tests, Evenstep replay and registry digest check. The intended tag is `ghcr.io/ngomes82/rattle-toolchain:0.1`.
 
+## Link an existing GCP VM to GitHub Actions
+
+The [Rattle GCP runner workflow](.github/workflows/gcp-runner.yml) runs only when the repository owner starts it on `main`. It never runs on pushes or pull requests. It does not provision a VM, publish an image, or require cloud or registry credentials.
+
+1. Use a dedicated, disposable Linux x64 VM with AVX2, Git, Python 3, Docker and system-wide Buildx. Allow about 32 GiB RAM and ample disk space. Use a non-root runner account that can access Docker. Leave the VM service account detached and keep personal credentials off this machine.
+2. In [Actions runner settings](https://github.com/ngomes82/rattle-toolchain/settings/actions/runners), select **New self-hosted runner**, Linux, x64. Download and verify the runner as GitHub instructs. Run the following from its installation directory and enter GitHub's temporary registration token at the interactive prompt. Keep the token out of shell history, files and chat.
+
+   ```bash
+   ./config.sh --url https://github.com/ngomes82/rattle-toolchain --name rattle-gcp --labels rattle-gcp
+   ./run.sh
+   ```
+
+3. Once the runner is **Idle**, choose **Actions → Rattle GCP runner → Run workflow** on `main`. Leave **Build** unchecked for the quick connectivity and prerequisite check. Select it on a second run to build and verify the image.
+
+The image stays on the runner as `rattle-candidate:0.1`. The private run directory `~/rattle-runs/<run-id>-<attempt>/` holds `build.log` and `source/artifacts/`. Save any needed results before removing the runner and VM. The job timeout does not stop VM billing.
+
+**Public repository safety.** Labels route jobs but cannot restrict who may target a runner. Keep this VM isolated, use neutral runner and host names, and never approve untrusted workflows to run on it. Remove the runner from GitHub when finished. See [GitHub's self-hosted runner security guidance](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners).
+
 ## Launch a temporary Google Cloud builder
 
 Use a billing-enabled personal project, a checkout of this repository and an authenticated local Google Cloud CLI in a Linux terminal. Keep the launch directory in your home folder until cleanup. Terraform 1.7 or newer in the 1.x series is required.

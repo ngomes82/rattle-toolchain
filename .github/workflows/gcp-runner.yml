@@ -1,0 +1,74 @@
+name: Rattle GCP runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Build and verify the compiler (several hours). Leave off to check the runner only.
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: rattle-gcp
+  cancel-in-progress: false
+
+jobs:
+  runner:
+    if: >-
+      github.repository == 'ngomes82/rattle-toolchain' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
+    runs-on: [self-hosted, linux, x64, rattle-gcp]
+    timeout-minutes: 720
+    steps:
+      - name: Check runner prerequisites
+        shell: python3 -I {0}
+        run: |
+          import platform, subprocess, tempfile
+          from pathlib import Path
+
+          if platform.machine() != "x86_64" or "avx2" not in Path("/proc/cpuinfo").read_text().split():
+              raise SystemExit("Requires Linux x86-64 with AVX2.")
+          with tempfile.TemporaryDirectory() as home:
+              env = {"HOME": home, "PATH": "/usr/local/bin:/usr/bin:/bin"}
+              for cmd in (["git", "--version"], ["docker", "info"], ["docker", "buildx", "version"]):
+                  try:
+                      subprocess.run(cmd, env=env, check=True, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, timeout=30)
+                  except (OSError, subprocess.SubprocessError):
+                      raise SystemExit(f"Runner check failed: {' '.join(cmd)}")
+          print("Runner ready for Rattle.")
+
+      - name: Build and verify the selected main commit
+        if: inputs.build
+        shell: python3 -I {0}
+        run: |
+          import os, subprocess
+          from pathlib import Path
+
+          os.umask(0o077)
+          run = Path.home() / "rattle-runs" / f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+          sha = os.environ["GITHUB_SHA"]
+          # Fetch anonymously with a fresh home. No inherited login or Actions credentials.
+          env = {"HOME": str(run / "home"), "PATH": "/usr/local/bin:/usr/bin:/bin",
+                 "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+          src = run / "source"
+          try:
+              run.mkdir(parents=True)
+              (run / "home").mkdir()
+              src.mkdir()
+              with (run / "build.log").open("xb") as log:
+                  def execute(*args):
+                      subprocess.run(args, cwd=src, env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
+
+                  execute("git", "init", "-q")
+                  execute("git", "fetch", "--no-tags", "--depth=1", "https://github.com/ngomes82/rattle-toolchain.git", sha)
+                  execute("git", "checkout", "--detach", sha)
+                  execute("./scripts/build")
+                  execute("cmp", "artifacts/candidate-id", "artifacts/verified-image")
+          except (OSError, subprocess.SubprocessError):
+              raise SystemExit("Build or verification failed. Inspect the private build.log on the runner.")
+          print("Image built and verified on the runner. No artifacts were published.")
